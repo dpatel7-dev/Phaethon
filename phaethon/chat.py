@@ -90,6 +90,29 @@ def _json(x):
     return json.dumps(x, ensure_ascii=False)
 
 
+def turn(m, reasoning=True):
+    """An assistant message as Phaethon writes it: its thinking (if any, and if wanted), what it says, its tool calls."""
+    text = m.get('content') or ''
+    if reasoning and m.get('reasoning'):
+        text = '<think>\n' + m['reasoning'].strip('\n') + '\n</think>\n\n' + text.lstrip('\n')
+    for k, call in enumerate(m.get('tool_calls') or []):
+        if k or text:
+            text += '\n'
+        text += '<tool_call>\n' + _json({'name': call['name'], 'arguments': call['arguments']}) + '\n</tool_call>'
+    return text
+
+
+def training_pairs(messages, tools=None, think=False):
+    """What Phaethon should learn from a conversation: for each of its turns, (everything before it, written out
+    exactly as it will be when Phaethon is answering, and what it should write then, ending in <|im_end|>).
+    So training sees exactly what answering sees, round by round."""
+    out = []
+    for i, m in enumerate(messages):
+        if m['role'] == 'assistant':
+            out.append((render(messages[:i], tools, think, prompt=True), turn(m, think) + '<|im_end|>'))
+    return out
+
+
 def render(messages, tools=None, think=False, prompt=True):
     """The conversation as Phaethon reads it. messages: [{'role': system|user|assistant|tool, 'content': ...,
     and for an assistant that called tools, 'tool_calls': [{'name', 'arguments'}]; 'reasoning' for its thinking}].
@@ -111,14 +134,7 @@ def render(messages, tools=None, think=False, prompt=True):
         if m['role'] == 'user':
             out.append('<|im_start|>user\n' + m['content'] + '<|im_end|>\n')
         elif m['role'] == 'assistant':
-            text = m.get('content') or ''
-            if m.get('reasoning') and i > last_user:
-                text = '<think>\n' + m['reasoning'].strip('\n') + '\n</think>\n\n' + text.lstrip('\n')
-            for k, call in enumerate(m.get('tool_calls') or []):
-                if k or text:
-                    text += '\n'
-                text += '<tool_call>\n' + _json({'name': call['name'], 'arguments': call['arguments']}) + '\n</tool_call>'
-            out.append('<|im_start|>assistant\n' + text + '<|im_end|>\n')
+            out.append('<|im_start|>assistant\n' + turn(m, i > last_user) + '<|im_end|>\n')
         elif m['role'] == 'tool':
             part = '<|im_start|>user'
             while i < len(msgs) and msgs[i]['role'] == 'tool':

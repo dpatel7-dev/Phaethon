@@ -125,6 +125,21 @@ class Conversations(unittest.TestCase):
         r, said, calls, bad = parse('<think>\nhmm\n</think>\n\nOK <tool_call>\n{"name": "calc", "arguments": {"program": "2*3"}}\n</tool_call><tool_call>{oops</tool_call>')
         self.assertEqual((r, said, calls, len(bad)), ('hmm', 'OK', [{'name': 'calc', 'arguments': {'program': '2*3'}}], 1))
 
+    def test_training_sees_what_answering_sees(self):
+        from phaethon.chat import training_pairs
+        msgs = [{'role': 'user', 'content': 'Hi'},
+                {'role': 'assistant', 'content': '', 'tool_calls': [{'name': 'calc', 'arguments': {'program': '1+1'}}], 'reasoning': 'add'},
+                {'role': 'tool', 'content': '2'}, {'role': 'assistant', 'content': 'Two.', 'reasoning': 'done'}]
+        for think in (False, True):
+            pairs = training_pairs(msgs, None, think)
+            self.assertEqual(len(pairs), 2)
+            self.assertEqual(pairs[0][0], render(msgs[:1], None, think))
+            self.assertEqual(pairs[1][0], render(msgs[:3], None, think))
+            self.assertTrue(pairs[1][1].endswith('Two.<|im_end|>'))
+            self.assertEqual('<think>' in pairs[1][1], think)
+            r, said, calls, bad = parse(pairs[0][1][:-len('<|im_end|>')])
+            self.assertEqual(calls, [{'name': 'calc', 'arguments': {'program': '1+1'}}])
+
     def test_byte_tokenizer_round_trip(self):
         tok = ByteTokenizer()
         text = render([{'role': 'user', 'content': 'café ☕'}])
