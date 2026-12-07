@@ -229,6 +229,16 @@ class Verifying(unittest.TestCase):
         self.assertEqual(extra, {'marks': 3})
         self.assertTrue(np.allclose(v2.score(eng, H[:5]), v.score(eng, H[:5])))
 
+    def test_features_are_where_it_ended(self):
+        from phaethon.verify import features, last_turn
+        m = Qwen.random(TINY, seed=4)
+        tok = ByteTokenizer()
+        msgs = [{'role': 'user', 'content': 'Hi'}, {'role': 'assistant', 'content': 'Hello.'}]
+        prompt, said = last_turn(msgs)
+        self.assertEqual(said, 'Hello.')
+        h = features(agent.Session(m), tok, prompt, said)
+        self.assertTrue(np.allclose(h, m.forward(tok.encode(prompt + said))[1][-1], atol=1e-5))
+
     def test_answers_that_agree_win(self):
         self.assertEqual(agent.key('So each pays $33.24.'), agent.key('$33.24'))
         self.assertEqual(agent.key('It is 1,250.'), 'n:1250.0')

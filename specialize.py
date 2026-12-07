@@ -18,10 +18,10 @@ import numpy as np
 
 import hyperion_engine
 from phaethon.agent import Session
-from phaethon.chat import Tokenizer, render
+from phaethon.chat import Tokenizer
 from phaethon.qwen import Qwen
 from phaethon.tools import Tools
-from phaethon.verify import Verifier, features
+from phaethon.verify import Verifier, features, last_turn
 
 
 def main(argv=None):
@@ -47,7 +47,7 @@ def main(argv=None):
     t0 = time.time()
     H = []
     for r in rows:
-        H.append(features(Session(model), tok, render(r['messages'], specs, r.get('think', False), prompt=False)))
+        H.append(features(Session(model), tok, *last_turn(r['messages'], specs, r.get('think', False))))
     H, y = np.array(H, np.float32), np.array([float(r['good']) for r in rows], np.float32)
     print('  done in %.0f s' % (time.time() - t0))
     if os.path.exists(args.verifier):

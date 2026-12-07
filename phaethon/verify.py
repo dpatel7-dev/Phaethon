@@ -72,11 +72,15 @@ class Verifier:
         return v, json.loads(str(z['__extra__'])) if '__extra__' in z.files else {}
 
 
-def features(session, tok, rendered):
-    """The hidden state Phaethon ends an answer with, for a conversation already written out (render(...,
-    prompt=False)): the last token before its final <|im_end|>."""
-    ids = tok.encode(rendered)
-    end = tok.token('<|im_end|>')
-    last = max(i for i, t in enumerate(ids) if t == end)
-    _, h = session.feed(ids[:last])
+def features(session, tok, prompt, said):
+    """The hidden state Phaethon ends an answer with, exactly as when it wrote it: prompt is everything before its
+    last turn (render(..., prompt=True)), said is that turn (chat.turn), without the <|im_end|>."""
+    _, h = session.feed(tok.encode(prompt) + tok.encode(said))
     return h
+
+
+def last_turn(messages, tools=None, think=False):
+    """(prompt, said) for the last of Phaethon's turns in a conversation: what features() takes."""
+    from .chat import training_pairs
+    prompt, said = training_pairs(messages, tools, think)[-1]
+    return prompt, said[:-len('<|im_end|>')]
