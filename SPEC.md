@@ -65,7 +65,7 @@ Files: only `.csv`, only in the folder Phaethon was started in (or below it).
    | everyday questions (Dolly-15k prompts, CC BY-SA 3.0), answered by the base model itself, so it keeps what it knew | 6,000 |
 
 2. **LoRA fine-tuning** (`sft.py`): rank 32, α 64, dropout 0.05, on every linear layer (q, k, v, o, gate, up,
-   down); learning rate 1e-4, 3% warm-up then cosine; 2 passes over the data; up to 2,048 tokens; 8 a step × 4
+   down); learning rate 1e-4, 3% warm-up then cosine; 1 pass over the data; up to 2,048 tokens; 8 a step × 4
    steps accumulated (32); bfloat16; the loss only on Phaethon's own turns.
 3. **Merge and export** (`export.py`): the LoRA folded into the weights, then int8 as above, with
    `tokenizer.json`.
