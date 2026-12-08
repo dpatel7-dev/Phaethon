@@ -162,11 +162,14 @@ def look(path):
 
 
 class Tools:
-    def __init__(self, root='.'):
+    def __init__(self, root='.', models=None):
+        """root: the only folder the tools read files from. models: trained files to use instead of the ones in each
+        model's runs/ folder (an API serving a line passes that line's): home, routes, crew, ev, building, trader."""
         self.root = root
+        self.models = dict(models or {})
         self.orion = _beside('Orion', 'orion')
         self.hermes = _beside('Hermes', 'hermes')
-        self.home_model = os.path.join(self.hermes, 'runs', 'hermes', 'home.npz') if self.hermes else None
+        self.home_model = self.models.get('home') or (os.path.join(self.hermes, 'runs', 'hermes', 'home.npz') if self.hermes else None)
         self.kepler = _beside('Kepler', 'kepler')
         self._home = None
 
@@ -180,7 +183,7 @@ class Tools:
             out.append(JOBS)
         if self.hermes and self._hermes_has('ev'):
             out += [CHARGE, BUILDING]
-        if self.kepler and os.path.exists(os.path.join(self.kepler, 'runs', 'kepler', 'trader-base.npz')):
+        if self.kepler and os.path.exists(self._trader_path()):
             out.append(PORTFOLIO)
         return out
 
@@ -223,7 +226,7 @@ class Tools:
         import plan                                           # Orion's plan.py
         argv = ['deliveries', _csv(args['stops'], self.root), '--vans', str(int(args.get('vans', 2))),
                 '--start', str(args.get('start', '9:00')), '--end', str(args.get('end', '17:00')),
-                '--model', os.path.join(self.orion, 'runs', 'orion', 'best.npz')]
+                '--model', self.models.get('routes') or os.path.join(self.orion, 'runs', 'orion', 'best.npz')]
         if args.get('van_holds'):
             argv += ['--van-holds', str(int(args['van_holds']))]
         out = io.StringIO()
@@ -249,7 +252,7 @@ class Tools:
             sys.path.insert(0, self.orion)
         import plan                                           # Orion's plan.py
         argv = ['jobs', _csv(args['jobs'], self.root), _csv(args['people'], self.root),
-                '--model', os.path.join(self.orion, 'runs', 'orion', 'crew.npz')]
+                '--model', self.models.get('crew') or os.path.join(self.orion, 'runs', 'orion', 'crew.npz')]
         if args.get('at'):
             argv += ['--at', clock(hours(args['at']))]
             if args.get('add'):
@@ -268,7 +271,7 @@ class Tools:
         """Hermes's trained pilot for a skill (runs/hermes/SKILL.npz), or None: then its ordinary rule decides."""
         if self.hermes not in sys.path:
             sys.path.insert(0, self.hermes)
-        path = os.path.join(self.hermes, 'runs', 'hermes', skill + '.npz')
+        path = self.models.get(skill) or os.path.join(self.hermes, 'runs', 'hermes', skill + '.npz')
         if not os.path.exists(path):
             return None, None
         from hermes.policy import Pilot
@@ -355,7 +358,7 @@ class Tools:
         return '\n'.join(lines)
 
     def _trader_path(self):
-        return os.path.join(self.kepler, 'runs', 'kepler', 'trader-base.npz')
+        return self.models.get('trader') or os.path.join(self.kepler, 'runs', 'kepler', 'trader-base.npz')
 
     def _portfolio(self, args):
         paths = [_csv(p, self.root) for p in args.get('prices') or []]
