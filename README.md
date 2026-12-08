@@ -23,6 +23,10 @@ The west made the most in March, $5,004, which is $2,744.50 more than the north 
 - **It uses the other models as tools**: Orion plans deliveries (`plan_deliveries`, if Orion is next to this
   folder) and Hermes decides what a home's heating should do (`home_decision`, if Hermes is next to it and
   trained). Every tool call is shown to you, with what came back.
+- **New with Nyx, the same for one person or a whole company:** Orion plans a crew's day of jobs and re-plans
+  the rest when it changes (`plan_jobs`); Hermes plans a car's charging overnight, or a fleet's
+  (`charge_plan`), and an office building's heating and cooling (`building_plan`); Kepler trades several
+  markets from one account (`portfolio`). Each one is offered when its model's code is next to this folder.
 - **It checks itself.** A small verifier reads Phaethon's last hidden state and says how likely an answer is to
   be right. With `--best-of 4` it writes 4 answers; answers that agree add their scores together, and the best
   group wins (self-consistency). That's how a small model gets more of the hard questions right.
@@ -85,7 +89,7 @@ in `specialize.py`).
   cache), every weight int8 with Hyperion's maths
 - `phaethon/chat.py`: the tokenizer, and writing conversations out the Qwen3 way (tools, thinking)
 - `phaethon/agent.py`: answering, with tool calls; best-of-n and the vote
-- `phaethon/tools.py`: look, calc, plan_deliveries, home_decision
+- `phaethon/tools.py`: look, calc, plan_deliveries, home_decision, and Nyx's plan_jobs, charge_plan, building_plan, portfolio
 - `phaethon/verify.py`: the verifier
 - `phaethon/calc.py`: Kepler's calculator (the same file as in Kepler)
 - `ask.py`, `specialize.py`

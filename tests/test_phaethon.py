@@ -214,6 +214,63 @@ class Tooling(unittest.TestCase):
         self.assertEqual(out.getvalue(), 'Let me check. Done.')
 
 
+class NyxTools(unittest.TestCase):
+    """The tools new with Nyx. They use Orion, Hermes and Kepler next to this folder (as setup.sh puts them); the
+    tests skip a tool whose model's code isn't there."""
+
+    def setUp(self):
+        from phaethon.tools import Tools
+        self.d = tempfile.TemporaryDirectory()
+        self.t = Tools(self.d.name)
+
+    def tearDown(self):
+        self.d.cleanup()
+
+    def write(self, name, text):
+        with open(os.path.join(self.d.name, name), 'w') as f:
+            f.write(text)
+
+    def test_the_tools_say_what_they_need(self):
+        from phaethon.tools import CHARGE, JOBS, NYX, clock, hours
+        self.assertEqual([x['function']['name'] for x in NYX], ['plan_jobs', 'charge_plan', 'building_plan', 'portfolio'])
+        self.assertEqual(JOBS['function']['parameters']['required'], ['jobs', 'people'])
+        self.assertIn('plug_in', CHARGE['function']['parameters']['required'])
+        self.assertEqual((hours('18:30'), hours('7'), clock(30.5)), (18.5, 7.0, '6:30'))
+
+    def test_a_crews_day_and_when_it_changes(self):
+        if not self.t.orion or not os.path.exists(os.path.join(self.t.orion, 'orion', 'crew.py')):
+            self.skipTest('Orion (with crews) isn\'t next to this folder')
+        self.write('jobs.csv', 'job,minutes,priority,skill\nFix the boiler,60,5,heating\nPaint the hall,120,1,\n')
+        self.write('people.csv', 'name,skills,start,end\nAna,heating; plumbing,8:00,13:00\nBen,,9:00,12:00\n')
+        self.write('urgent.csv', 'job,minutes,priority,skill\nBurst pipe,60,5,plumbing\n')
+        said = self.t.run('plan_jobs', {'jobs': 'jobs.csv', 'people': 'people.csv'})
+        self.assertIn('Fix the boiler', said)
+        try:
+            from orion.crew import replan  # noqa: F401
+        except ImportError:
+            return
+        said = self.t.run('plan_jobs', {'jobs': 'jobs.csv', 'people': 'people.csv', 'at': '10:00', 'add': 'urgent.csv',
+                                        'late': ['Fix the boiler=30']})
+        self.assertIn('Re-planned at 10:00', said)
+        self.assertIn('Burst pipe', said)
+        self.assertNotIn(self.d.name, said)                        # no paths of this computer in what Phaethon reads
+
+    def test_charging_and_a_building(self):
+        if not self.t.hermes or not self.t._hermes_has('ev'):
+            self.skipTest('Hermes (with the Nyx skills) isn\'t next to this folder')
+        said = self.t.run('charge_plan', {'battery_now': 20, 'battery_needed': 90, 'battery_kwh': 77, 'plug_in': '18:30', 'leave': '7:00'})
+        self.assertIn('Ready at 7:00', said)
+        fleet = self.t.run('charge_plan', {'battery_now': 20, 'battery_needed': 90, 'plug_in': '18:30', 'leave': '7:00', 'cars': 12})
+        self.assertTrue(fleet.startswith('12 cars'))
+        self.assertTrue(self.t.run('charge_plan', {'battery_now': 120, 'battery_needed': 90, 'plug_in': '18', 'leave': '7'}).startswith('error'))
+        said = self.t.run('building_plan', {'outside': 30, 'size_kw': 150})
+        self.assertIn('ordinary thermostat', said)
+
+    def test_a_portfolio_reads_only_its_folder(self):
+        self.assertTrue(self.t.run('portfolio', {'prices': ['../x.csv', 'y.csv']}).startswith('error'))
+        self.assertTrue(self.t.run('portfolio', {'prices': ['y.csv']}).startswith('error'))
+
+
 class Verifying(unittest.TestCase):
     def test_it_learns_on_the_engine(self):
         r = np.random.default_rng(0)

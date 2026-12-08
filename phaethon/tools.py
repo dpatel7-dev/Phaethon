@@ -4,6 +4,11 @@
     calc              Kepler's exact calculator: arithmetic, and sums, means, counts... over a CSV table
     plan_deliveries   Orion: routes for vans from a CSV of stops (if Orion is next to this folder)
     home_decision     Hermes: what a home's heating should do right now (if Hermes, trained, is next to it)
+  new with Nyx (the same for one person or a company):
+    plan_jobs         Orion: a crew's day of jobs (who does what, when), and re-planning the rest when it changes
+    charge_plan       Hermes: when to charge an electric car (or a fleet of them) overnight, ready by morning
+    building_plan     Hermes: an office building's heating and cooling for the day, zone by zone
+    portfolio         Kepler: several markets in one account (if Kepler, with a trader, is next to this folder)
 
 Files are only ever read from the folder Phaethon was started in (or below it), and only .csv files.
 """
@@ -75,6 +80,73 @@ HOME = {'type': 'function', 'function': {
         'required': ['inside', 'outside', 'someone_home', 'price', 'hour']}}}
 
 
+JOBS = {'type': 'function', 'function': {
+    'name': 'plan_jobs',
+    'description': "Orion's planner for a crew's day: who does which job, and when, from a CSV of jobs (job, minutes, "
+                   'skill, from, to, priority 1-5, after, lat, lon) and a CSV of people (name, skills separated by ;, start, '
+                   'end, lat, lon). Every plan it gives is checked. When the day changes, give at (the time), add (a CSV of jobs that came in) and '
+                   'late (jobs running over) to re-plan the rest of it.',
+    'parameters': {'type': 'object', 'properties': {
+        'jobs': {'type': 'string', 'description': 'the CSV file of jobs'},
+        'people': {'type': 'string', 'description': 'the CSV file of people'},
+        'at': {'type': 'string', 'description': 'when the day changed, e.g. 11:30 (only to re-plan)'},
+        'add': {'type': 'string', 'description': 'a CSV file of jobs that came in (with at)'},
+        'late': {'type': 'array', 'items': {'type': 'string'}, 'description': 'jobs running over, as "JOB NAME=MINUTES" (with at)'}},
+        'required': ['jobs', 'people']}}}
+
+CHARGE = {'type': 'function', 'function': {
+    'name': 'charge_plan',
+    'description': "Hermes's charging pilot: when to charge an electric car overnight so it's ready when it leaves, for "
+                   'as little as it can. cars > 1 plans a whole fleet like it and gives the totals.',
+    'parameters': {'type': 'object', 'properties': {
+        'battery_now': {'type': 'number', 'description': '% charged when it plugs in'},
+        'battery_needed': {'type': 'number', 'description': '% wanted by the time it leaves'},
+        'battery_kwh': {'type': 'number', 'description': 'how big the battery is, kWh'},
+        'plug_in': {'type': 'string', 'description': 'when it plugs in, e.g. 18:30'},
+        'leave': {'type': 'string', 'description': 'when it leaves, e.g. 7:00'},
+        'evening_price': {'type': 'number', 'description': '$ per kWh, 4-9 pm'},
+        'night_price': {'type': 'number', 'description': '$ per kWh, midnight-6 am'},
+        'cars': {'type': 'integer', 'description': 'how many cars like it (a fleet); default 1'}},
+        'required': ['battery_now', 'battery_needed', 'plug_in', 'leave']}}}
+
+BUILDING = {'type': 'function', 'function': {
+    'name': 'building_plan',
+    'description': "Hermes's building pilot: an office building's heating and cooling for a weekday, zone by zone, "
+                   'keeping people comfortable while cutting the bill and the day\'s highest draw (the demand charge).',
+    'parameters': {'type': 'object', 'properties': {
+        'outside': {'type': 'number', 'description': 'the day\'s average outside temperature, °C'},
+        'swing': {'type': 'number', 'description': 'how much warmer the afternoon is than the average, °C'},
+        'size_kw': {'type': 'number', 'description': 'the heating and cooling plant\'s size, kW'},
+        'how_full': {'type': 'number', 'description': '0-1: how full the building gets'},
+        'peak_price': {'type': 'number', 'description': '$ per kWh, 1-7 pm'},
+        'demand_charge': {'type': 'number', 'description': '$ per kW of the day\'s highest draw'}},
+        'required': ['outside']}}}
+
+PORTFOLIO = {'type': 'function', 'function': {
+    'name': 'portfolio',
+    'description': "Kepler's trader over several markets in one account: each market's share (calmer ones get more) and "
+                   'whether to be in or out of each, from CSVs of daily prices (date, close). Not financial advice.',
+    'parameters': {'type': 'object', 'properties': {
+        'prices': {'type': 'array', 'items': {'type': 'string'}, 'description': 'two or more CSV files, one a market'}},
+        'required': ['prices']}}}
+
+NYX = [JOBS, CHARGE, BUILDING, PORTFOLIO]
+
+
+def hours(t):
+    """'18:30' or '18.5' -> 18.5"""
+    t = str(t).strip().lower().replace('am', '').replace('pm', '')
+    if ':' in t:
+        h, m = t.split(':', 1)
+        return int(h) % 24 + int(m) / 60.0
+    return float(t) % 24
+
+
+def clock(h):
+    m = int(round(float(h) * 60)) % (24 * 60)
+    return '%d:%02d' % (m // 60, m % 60)
+
+
 def look(path):
     import csv
     with open(path, newline='', encoding='utf-8-sig') as f:
@@ -95,6 +167,7 @@ class Tools:
         self.orion = _beside('Orion', 'orion')
         self.hermes = _beside('Hermes', 'hermes')
         self.home_model = os.path.join(self.hermes, 'runs', 'hermes', 'home.npz') if self.hermes else None
+        self.kepler = _beside('Kepler', 'kepler')
         self._home = None
 
     def specs(self):
@@ -103,7 +176,22 @@ class Tools:
             out.append(DELIVERIES)
         if self.home_model and os.path.exists(self.home_model):
             out.append(HOME)
+        if self.orion:
+            out.append(JOBS)
+        if self.hermes and self._hermes_has('ev'):
+            out += [CHARGE, BUILDING]
+        if self.kepler and os.path.exists(os.path.join(self.kepler, 'runs', 'kepler', 'trader-base.npz')):
+            out.append(PORTFOLIO)
         return out
+
+    def _hermes_has(self, skill):
+        if self.hermes not in sys.path:
+            sys.path.insert(0, self.hermes)
+        try:
+            from hermes.skills import SKILLS
+        except ImportError:
+            return False
+        return skill in SKILLS
 
     def run(self, name, args):
         """The tool's answer, as text (an error is an answer too: Phaethon reads it and can try again)."""
@@ -117,6 +205,14 @@ class Tools:
                 return self._deliveries(args)
             if name == 'home_decision' and self.home_model:
                 return self._home_decision(args)
+            if name == 'plan_jobs' and self.orion:
+                return self._jobs(args)
+            if name == 'charge_plan' and self.hermes:
+                return self._charge(args)
+            if name == 'building_plan' and self.hermes:
+                return self._building(args)
+            if name == 'portfolio' and self.kepler:
+                return self._portfolio(args)
             return 'error: there is no tool called %s' % name
         except (calc.CalcError, ValueError, KeyError, TypeError) as e:
             return 'error: %s' % e
@@ -147,3 +243,123 @@ class Tools:
                               someone_home=bool(args['someone_home']), minutes_until_home=float(args.get('minutes_until_home', 0)),
                               price=float(args['price']), price_soon=float(args.get('price_soon', args['price'])), hour=float(args['hour']))
         return '%s (%s)' % (d['action'], d['why'])
+
+    def _jobs(self, args):
+        if self.orion not in sys.path:
+            sys.path.insert(0, self.orion)
+        import plan                                           # Orion's plan.py
+        argv = ['jobs', _csv(args['jobs'], self.root), _csv(args['people'], self.root),
+                '--model', os.path.join(self.orion, 'runs', 'orion', 'crew.npz')]
+        if args.get('at'):
+            argv += ['--at', clock(hours(args['at']))]
+            if args.get('add'):
+                argv += ['--add', _csv(args['add'], self.root)]
+            for item in args.get('late') or []:
+                argv += ['--late', str(item)]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                plan.main(argv)
+            except SystemExit as e:
+                print(e)
+        return out.getvalue().strip().replace(os.path.realpath(self.root) + os.sep, '')
+
+    def _pilot(self, skill):
+        """Hermes's trained pilot for a skill (runs/hermes/SKILL.npz), or None: then its ordinary rule decides."""
+        if self.hermes not in sys.path:
+            sys.path.insert(0, self.hermes)
+        path = os.path.join(self.hermes, 'runs', 'hermes', skill + '.npz')
+        if not os.path.exists(path):
+            return None, None
+        from hermes.policy import Pilot
+        import hyperion_engine
+        return Pilot.load(path)[0], hyperion_engine.Engine('numpy')
+
+    def _fly(self, skill, like, n=1):
+        """One day (or night) of a skill with these settings: (the world afterwards, the actions taken, who decided)."""
+        if self.hermes not in sys.path:
+            sys.path.insert(0, self.hermes)
+        from hermes import skills
+        pilot, eng = self._pilot(skill)
+        decide = (lambda obs, env: pilot.scores(eng, obs).argmax(1)) if pilot else skills.SKILLS[skill].rule
+        skills.set_like(like)
+        try:
+            env = skills.make(skill, n, seed=0)
+            acts = []
+            while not env.done.all():
+                safe = env.safe(decide(env.observe(), env).copy())
+                acts.append(safe.copy())
+                env.step(safe)
+        finally:
+            skills.set_like({})
+        return env, acts, 'Hermes' if pilot else 'the ordinary rule (no trained Hermes here)'
+
+    def _charge(self, args):
+        cars = max(1, min(5000, int(args.get('cars') or 1)))
+        like = {'soc': float(args['battery_now']) / 100, 'need': float(args['battery_needed']) / 100,
+                'arrive': hours(args['plug_in']), 'leave': hours(args['leave'])}
+        for k, key in (('cap', 'battery_kwh'), ('peak', 'evening_price'), ('night', 'night_price')):
+            if args.get(key) is not None:
+                like[k] = float(args[key])
+        if not 0 <= like['soc'] <= 1 or not 0 < like['need'] <= 1:
+            raise ValueError('battery_now and battery_needed are percentages (0-100)')
+        env, acts, by = self._fly('ev', like, cars)
+        if cars > 1:
+            return ('%d cars, planned by %s: $%.2f to charge them all, %d ready on time; %.1f kWh short in all.'
+                    % (cars, by, env.cost.sum(), int((env.short < 0.5).sum()), env.short.sum()))
+        names = env.ACTIONS
+        spans, last = [], None
+        for t, a in enumerate(acts):
+            a = int(a[0])
+            if a != last:
+                spans.append([a, t, t + 1])
+                last = a
+            else:
+                spans[-1][2] = t + 1
+        start = 12.0
+        lines = ['Planned by %s. Charging (times of day):' % by]
+        for a, t0, t1 in spans:
+            if a:
+                lines.append('  %s-%s  %s' % (clock(start + t0 * env.DT), clock(start + t1 * env.DT), names[a]))
+        if len(lines) == 1:
+            lines.append('  no charging needed')
+        lines.append('Ready at %s with %.0f%% (wanted %.0f%%); it costs $%.2f.' % (clock(like['leave']), 100 * env.soc[0], 100 * like['need'], env.cost[0]))
+        if env.short[0] > 0.5:
+            lines.append('There isn\'t time to reach %.0f%%: it will be %.1f kWh short.' % (100 * like['need'], env.short[0]))
+        return '\n'.join(lines)
+
+    def _building(self, args):
+        like = {'mean_out': float(args['outside'])}
+        for k, key in (('swing', 'swing'), ('size', 'size_kw'), ('people', 'how_full'), ('peak', 'peak_price'), ('demand', 'demand_charge')):
+            if args.get(key) is not None:
+                like[k] = float(args[key])
+        env, acts, by = self._fly('building', like)
+        if self.hermes not in sys.path:
+            sys.path.insert(0, self.hermes)
+        from hermes import skills
+        skills.set_like(like)
+        try:
+            plain = skills.run('building', skills.SKILLS['building'].rule, n=1, seed=0)
+        finally:
+            skills.set_like({})
+        names = env.ACTIONS
+        hourly = {}
+        for t, a in enumerate(acts):
+            hourly.setdefault(int(t * env.DT), []).append(names[int(a[0])])
+        lines = ['Planned by %s. Hour by hour (what the plant mostly does):' % by]
+        for h in range(5, 21):
+            if h in hourly:
+                lines.append('  %2d:00  %s' % (h, max(set(hourly[h]), key=hourly[h].count)))
+        lines.append('The day: $%.2f (an ordinary thermostat: $%.2f), highest draw %.0f kW (%.0f), %.1f degree-hours outside '
+                     'comfort while people are in (%.1f).' % (env.cost[0], plain.cost[0], env.peak_kw[0], plain.peak_kw[0], env.off[0], plain.off[0]))
+        return '\n'.join(lines)
+
+    def _portfolio(self, args):
+        paths = [_csv(p, self.root) for p in args.get('prices') or []]
+        if len(paths) < 2:
+            raise ValueError('portfolio needs two or more CSV files of prices')
+        import subprocess
+        out = subprocess.run([sys.executable, os.path.join(self.kepler, 'trade.py'), 'portfolio'] + paths, cwd=self.kepler,
+                             capture_output=True, text=True, timeout=600)
+        said = (out.stdout or out.stderr).strip()
+        return said.replace(os.path.realpath(self.root) + os.sep, '')
