@@ -269,6 +269,20 @@ class NyxTools(unittest.TestCase):
     def test_a_portfolio_reads_only_its_folder(self):
         self.assertTrue(self.t.run('portfolio', {'prices': ['../x.csv', 'y.csv']}).startswith('error'))
         self.assertTrue(self.t.run('portfolio', {'prices': ['y.csv']}).startswith('error'))
+        if not self.t.kepler or not os.path.exists(os.path.join(self.t.kepler, 'kepler', 'portfolio.py')):
+            self.skipTest('Kepler (with portfolios) isn\'t next to this folder')
+        import sys
+        sys.path.insert(0, self.t.kepler)
+        from kepler import market
+        from kepler.trader import LONG, Trader
+        Trader(LONG).save(os.path.join(self.d.name, 'trader.npz'))
+        self.t._trader_path = lambda: os.path.join(self.d.name, 'trader.npz')
+        for k in range(2):
+            p = market.made_up(market.WARM + 300, seed=k)
+            self.write('fund%d.csv' % k, 'date,close\n' + ''.join('%s,%.4f\n' % (d, c) for d, c in zip(p.dates, p.close)))
+        said = self.t.run('portfolio', {'prices': ['fund0.csv', 'fund1.csv']})
+        self.assertTrue(said.startswith('2 markets, one account'), said)
+        self.assertIn('fund1:', said)
 
 
 class Verifying(unittest.TestCase):

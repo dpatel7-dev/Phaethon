@@ -354,12 +354,30 @@ class Tools:
                      'comfort while people are in (%.1f).' % (env.cost[0], plain.cost[0], env.peak_kw[0], plain.peak_kw[0], env.off[0], plain.off[0]))
         return '\n'.join(lines)
 
+    def _trader_path(self):
+        return os.path.join(self.kepler, 'runs', 'kepler', 'trader-base.npz')
+
     def _portfolio(self, args):
         paths = [_csv(p, self.root) for p in args.get('prices') or []]
         if len(paths) < 2:
             raise ValueError('portfolio needs two or more CSV files of prices')
-        import subprocess
-        out = subprocess.run([sys.executable, os.path.join(self.kepler, 'trade.py'), 'portfolio'] + paths, cwd=self.kepler,
-                             capture_output=True, text=True, timeout=600)
-        said = (out.stdout or out.stderr).strip()
-        return said.replace(os.path.realpath(self.root) + os.sep, '')
+        if not os.path.exists(self._trader_path()):
+            return 'error: Kepler has no trader yet (python3 trade.py base, in Kepler\'s folder)'
+        if self.kepler not in sys.path:
+            sys.path.insert(0, self.kepler)
+        import hyperion_engine
+        from kepler import market
+        from kepler.portfolio import run
+        from kepler.trader import Trader
+        ms = [market.read(p, name=os.path.splitext(os.path.basename(p))[0]) for p in paths]
+        r = run(Trader.load(self._trader_path())[0], hyperion_engine.Engine('numpy'), ms)
+        acct, even = r['account'].summary(), r['even_hold'].summary()
+        words = {1.0: 'all in', 0.5: 'half in', 0.0: 'out (in cash)', -0.5: 'betting half on a fall', -1.0: 'betting all on a fall'}
+        out = ['%d markets, one account, %d days (%s to %s):' % (len(ms), acct['days'], r['days'][0], r['days'][-1]),
+               '  Kepler: %+.1f%% a year, worst drop %.0f%%' % (100 * acct['yearly'], 100 * acct['worst_drop']),
+               '  the same money split evenly, bought and held: %+.1f%% a year, worst drop %.0f%%' % (100 * even['yearly'], 100 * even['worst_drop']),
+               'Now (after the last close):']
+        for e in r['each']:
+            out.append('  %s: %.0f%% of the account, %s' % (e['name'], 100 * e['share_now'], words.get(round(e['holds_now'] * 2) / 2, 'in')))
+        out.append('(Not financial advice.)')
+        return '\n'.join(out)
