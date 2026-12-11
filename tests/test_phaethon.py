@@ -266,6 +266,36 @@ class NyxTools(unittest.TestCase):
         said = self.t.run('building_plan', {'outside': 30, 'size_kw': 150})
         self.assertIn('ordinary thermostat', said)
 
+    def test_a_whole_night_of_a_homes_heating(self):
+        if not self.t.hermes or not os.path.exists(os.path.join(self.t.hermes, 'hermes', 'live.py')):
+            self.skipTest('Hermes isn\'t next to this folder')
+        import sys
+        sys.path.insert(0, self.t.hermes)
+        try:
+            from hermes.live import night  # noqa: F401
+        except ImportError:
+            self.skipTest('this Hermes can\'t plan a night yet')
+        from hermes.policy import Pilot
+        from hermes.skills import Home
+        from phaethon.tools import HOME_PLAN, Tools
+        self.assertEqual(HOME_PLAN['function']['parameters']['required'], ['inside', 'outside'])
+        said = self.t.run('home_plan', {'inside': 18, 'outside': -5, 'someone_home': False, 'minutes_until_home': 30, 'price': 0.12})
+        self.assertTrue(said.startswith('Planned by the ordinary thermostat (no trained Hermes here) for an average house, 21:00-7:00'), said)
+        self.assertIn('Someone\'s home from 21:30', said)
+        self.assertEqual(len([ln for ln in said.splitlines() if ln.startswith('  ')]), 10)       # an hour a line
+        self.assertIn('Electricity:', said)
+        path = os.path.join(self.d.name, 'home.npz')
+        Pilot(sizes=(Home.OBS, 16, 16, len(Home.ACTIONS)), seed=2).save(path)
+        t = Tools(self.d.name, {'home': path})
+        self.assertIn('home_plan', [x['function']['name'] for x in t.specs()])
+        said = t.run('home_plan', {'inside': 20, 'outside': 2, 'start': '22:00', 'until': '6:00', 'night_price': 0.08, 'house': 'snug'})
+        self.assertTrue(said.startswith('Planned by Hermes for a snug house, 22:00-6:00'), said)
+        self.assertIn('An ordinary thermostat:', said)
+        self.assertTrue(t.run('home_plan', {'inside': 90, 'outside': 2}).startswith('error'))
+        self.assertTrue(t.run('home_plan', {'inside': 20, 'outside': 2, 'house': 'castle'}).startswith('error'))
+        d = t.run('home_decision', {'inside': 18, 'outside': -5, 'someone_home': False, 'minutes_until_home': 30, 'price': 0.12, 'hour': 21})
+        self.assertIn('nobody\'s home for another 30 minutes', d)                           # (Hermes says why now)
+
     def test_a_portfolio_reads_only_its_folder(self):
         self.assertTrue(self.t.run('portfolio', {'prices': ['../x.csv', 'y.csv']}).startswith('error'))
         self.assertTrue(self.t.run('portfolio', {'prices': ['y.csv']}).startswith('error'))

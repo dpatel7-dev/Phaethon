@@ -4,6 +4,7 @@
     calc              Kepler's exact calculator: arithmetic, and sums, means, counts... over a CSV table
     plan_deliveries   Orion: routes for vans from a CSV of stops (if Orion is next to this folder)
     home_decision     Hermes: what a home's heating should do right now (if Hermes, trained, is next to it)
+    home_plan         Hermes: a home's heating over a whole night (or any hours), and what it costs
   new with Nyx (the same for one person or a company):
     plan_jobs         Orion: a crew's day of jobs (who does what, when), and re-planning the rest when it changes
     charge_plan       Hermes: when to charge an electric car (or a fleet of them) overnight, ready by morning
@@ -79,6 +80,25 @@ HOME = {'type': 'function', 'function': {
         'hour': {'type': 'number', 'description': '0-24'}},
         'required': ['inside', 'outside', 'someone_home', 'price', 'hour']}}}
 
+
+HOME_PLAN = {'type': 'function', 'function': {
+    'name': 'home_plan',
+    'description': "Hermes's heating and cooling pilot over a whole night (or any stretch of hours), deciding every 5 minutes: what "
+                   'the heat pump does each hour, how warm the house stays while someone is home, and what it costs, next to an '
+                   'ordinary thermostat. Leave out what you don\'t know (it assumes an average house) and say what you assumed.',
+    'parameters': {'type': 'object', 'properties': {
+        'inside': {'type': 'number', 'description': 'degrees C inside now'},
+        'outside': {'type': 'number', 'description': 'degrees C outside now'},
+        'outside_low': {'type': 'number', 'description': 'the night\'s lowest outside temperature (4 below now if not known)'},
+        'start': {'type': 'string', 'description': 'when to start, like 21:00'},
+        'until': {'type': 'string', 'description': 'when to stop, like 7:00'},
+        'someone_home': {'type': 'boolean'},
+        'minutes_until_home': {'type': 'number', 'description': 'if nobody is home yet: minutes until someone is'},
+        'leave': {'type': 'string', 'description': 'when everyone leaves in the morning, like 8:00 (leave out if they stay)'},
+        'price': {'type': 'number', 'description': '$ per kWh'},
+        'night_price': {'type': 'number', 'description': 'a cheaper $ per kWh from 11 pm to 7 am, if there is one'},
+        'house': {'type': 'string', 'enum': ['leaky', 'average', 'snug'], 'description': 'how well it keeps its heat'}},
+        'required': ['inside', 'outside']}}}
 
 JOBS = {'type': 'function', 'function': {
     'name': 'plan_jobs',
@@ -178,7 +198,7 @@ class Tools:
         if self.orion:
             out.append(DELIVERIES)
         if self.home_model and os.path.exists(self.home_model):
-            out.append(HOME)
+            out += [HOME, HOME_PLAN]
         if self.orion:
             out.append(JOBS)
         if self.hermes and self._hermes_has('ev'):
@@ -208,6 +228,8 @@ class Tools:
                 return self._deliveries(args)
             if name == 'home_decision' and self.home_model:
                 return self._home_decision(args)
+            if name == 'home_plan' and self.hermes:
+                return self._home_plan(args)
             if name == 'plan_jobs' and self.orion:
                 return self._jobs(args)
             if name == 'charge_plan' and self.hermes:
@@ -246,6 +268,57 @@ class Tools:
                               someone_home=bool(args['someone_home']), minutes_until_home=float(args.get('minutes_until_home', 0)),
                               price=float(args['price']), price_soon=float(args.get('price_soon', args['price'])), hour=float(args['hour']))
         return '%s (%s)' % (d['action'], d['why'])
+
+    def _home_plan(self, args):
+        if self.hermes not in sys.path:
+            sys.path.insert(0, self.hermes)
+        from hermes.live import HOUSES, Home, night
+        home = None
+        if self.home_model and os.path.exists(self.home_model):
+            self._home = self._home or Home(self.home_model)
+            home = self._home
+        kw = {'inside': float(args['inside']), 'outside': float(args['outside']), 'start': hours(args.get('start') or '21:00'),
+              'until': hours(args.get('until') or '7:00'), 'someone_home': bool(args.get('someone_home', True)),
+              'minutes_until_home': float(args.get('minutes_until_home') or 0), 'price': float(args.get('price') or 0.15),
+              'house': str(args.get('house') or 'average').lower()}
+        if args.get('outside_low') is not None:
+            kw['outside_low'] = float(args['outside_low'])
+        if args.get('leave') not in (None, ''):
+            kw['leave'] = hours(args['leave'])
+        if args.get('night_price') is not None:
+            kw['night_price'] = float(args['night_price'])
+        if not -15 <= kw['inside'] <= 45 or not -45 <= kw['outside'] <= 50:
+            raise ValueError('inside and outside are degrees C (inside -15 to 45, outside -45 to 50)')
+        if kw['house'] not in HOUSES:
+            raise ValueError('house: leaky, average or snug')
+        if not 0 <= kw['price'] <= 5 or not 0 <= kw.get('night_price', 0) <= 5:
+            raise ValueError('prices are $ per kWh (0 to 5)')
+        n = night(home, **kw)
+        plain = night(None, **kw) if home is not None else None
+        low = n['outside_low']
+        lines = ['Planned by %s for %s house, %s-%s (outside %.0f°C now, %.0f°C at the coldest; power $%.2f/kWh%s).' % (
+            n['by'] if home is not None else 'the ordinary thermostat (no trained Hermes here)', 'a ' + n['house'] if n['house'] != 'average' else 'an average',
+            clock(kw['start']), clock(n['until']), kw['outside'], low, kw['price'],
+            ', $%.2f from 23:00 to 7:00' % kw['night_price'] if 'night_price' in kw else '')]
+        for h in n['hours']:
+            did = ', '.join('%s %d min' % (a, m) for a, m in sorted(h['minutes'].items(), key=lambda x: -x[1]))
+            mins = sum(h['minutes'].values())
+            home_min = h.get('home_minutes', mins if h['home'] else 0)
+            who = ('(someone home)' if home_min >= mins else '(nobody home)' if not home_min else
+                   '(someone home from %s)' % clock(h['from'] + (mins - home_min) / 60) if not h['home'] else
+                   '(everyone out from %s)' % clock(h['from'] + home_min / 60))
+            lines.append('  %-5s  %4.1f°C  %-34s %s' % (clock(h['from']), h['inside'], did, who))
+        if n['coldest_home'] is not None:
+            if n['arrive']:
+                lines.append('Someone\'s home from %s%s.' % (clock(kw['start'] + n['arrive'] / 60),
+                                                         ': already 20°C or warmer' if n['warm_at_arrival'] else ': not 20°C yet when they arrive'))
+            lines.append('While someone\'s home: coldest %.1f°C; below 20°C for %d minutes in all.' % (n['coldest_home'], n['cold_minutes']))
+        lines.append('At %s it\'s %.1f°C inside.' % (clock(n['until']), n['end_inside']))
+        lines.append('Electricity: %.1f kWh, $%.2f.' % (n['kwh'], n['cost']))
+        if plain:
+            lines.append('An ordinary thermostat: %.1f kWh, $%.2f, below 20°C for %d minutes while someone\'s home.' % (
+                plain['kwh'], plain['cost'], plain['cold_minutes']))
+        return '\n'.join(lines)
 
     def _jobs(self, args):
         if self.orion not in sys.path:
